@@ -1,0 +1,132 @@
+---
+title: "Sleep Duration and Lifestyle in US Adults"
+subtitle: "A linear regression analysis of NHANES data"
+author: "Jheanelle Walters"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    theme: cosmo
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+# Load packages
+library(tidyverse)
+library(NHANES)    # the data
+library(broom)
+library(gt)
+library(DHARMa)
+library(ggeffects)
+library(emmeans)
+
+# Helper: format a number without a leading zero (e.g., .045)
+no0 <- function(x, digits = 2) {
+  sub("^(-?)0\\.", "\\1.", formatC(x, format = "f", digits = digits))
+}
+
+# Helper: format a p-value for text (e.g., "< .001" or "= .045")
+fmt_p <- function(p) {
+  if (p < .001) "< .001" else if (p > .999) "> .999" else paste0("= ", no0(p, 3))
+}
+```
+```{r}
+#| label: data-prep
+
+# Adults only: sleep is asked of people 16+, and the lifestyle variables are about adult habits
+adults <- NHANES |>
+  filter(Age >= 18)
+
+# Screen time is recorded in categories. Convert to approximate hours per day using the
+# category midpoints; "More than 4 hours" has no upper bound, so it is coded as 5.
+hours_key <- c("0_hrs" = 0, "0_to_1_hr" = 0.5, "1_hr" = 1, "2_hr" = 2,
+               "3_hr" = 3, "4_hr" = 4, "More_4_hr" = 5)
+
+# Keep the outcome and candidate predictors. Dropping incomplete rows once, here,
+# means every model compared later is fit to exactly the same people.
+sleep_data <- adults |>
+  select(SleepHrsNight, Age, Gender, BMI, Work, TVHrsDay, CompHrsDay) |>
+  drop_na() |>
+  mutate(
+    tv_hrs   = unname(hours_key[as.character(TVHrsDay)]),
+    comp_hrs = unname(hours_key[as.character(CompHrsDay)]),
+    # Explicit reference groups so the coefficients are easy to read
+    Gender = fct_relevel(Gender, "male"),
+    Work   = fct_relevel(Work, "Working")
+  )
+
+# Counts and summaries used in the written report
+n_adults        <- nrow(adults)
+n_analysed      <- nrow(sleep_data)
+n_screen_miss   <- sum(is.na(adults$TVHrsDay) | is.na(adults$CompHrsDay))
+pct_screen_miss <- 100 * n_screen_miss / n_adults
+sleep_mean      <- mean(sleep_data$SleepHrsNight)
+sleep_sd        <- sd(sleep_data$SleepHrsNight)
+```
+
+# Data
+
+The analysis uses the NHANES teaching sample from the `NHANES` R package, which contains 10,000 people resampled from the 2009 to 2012 US National Health and Nutrition Examination Survey. I kept the `r format(n_adults, big.mark = ",")` participants aged 18 or older. The screen-time questions were not asked in the 2009 to 2010 survey cycle, so `r format(n_screen_miss, big.mark = ",")` adults (`r round(pct_screen_miss, 1)`%) have no screen-time data by design. Restricting to people with complete data on every variable left `r format(n_analysed, big.mark = ",")` adults. Participants reported sleeping an average of `r round(sleep_mean, 2)` hours per night (*SD* = `r round(sleep_sd, 2)`), and sleep was recorded in whole hours from 2 to 12.
+
+```{r}
+#| label: tbl-desc-continuous
+#| tbl-cap: "Descriptive statistics for the numeric variables"
+
+# Mean, SD, and range for each numeric variable, in the order they appear in the data
+desc_continuous <- sleep_data |>
+  select(`Sleep (hours per night)` = SleepHrsNight,
+         `Age (years)`             = Age,
+         `BMI (kg/m²)`             = BMI,
+         `TV (hours per day)`      = tv_hrs,
+         `Computer (hours per day)` = comp_hrs) |>
+  pivot_longer(everything(), names_to = "Variable", values_to = "value") |>
+  mutate(Variable = factor(Variable, levels = unique(Variable))) |>
+  group_by(Variable) |>
+  summarise(M = mean(value), SD = sd(value), Min = min(value), Max = max(value),
+            .groups = "drop")
+
+desc_continuous |>
+  gt() |>
+  fmt_number(columns = c(M, SD, Min, Max), decimals = 2)
+```
+
+```{r}
+#| label: tbl-desc-categorical
+#| tbl-cap: "Sample characteristics for the categorical variables"
+
+# Counts and percentages within each categorical variable
+desc_categorical <- bind_rows(
+  sleep_data |> count(Level = Gender) |> mutate(Variable = "Gender"),
+  sleep_data |> count(Level = Work)   |> mutate(Variable = "Work status")
+) |>
+  mutate(Level = as.character(Level)) |>
+  group_by(Variable) |>
+  mutate(Percent = 100 * n / sum(n)) |>
+  ungroup() |>
+  select(Variable, Level, n, Percent)
+
+desc_categorical |>
+  gt() |>
+  fmt_number(columns = Percent, decimals = 1)
+```
+
+```{r}
+#| label: fig-sleep
+#| fig-cap: "Distribution of usual weekday sleep (hours per night)"
+#| fig-width: 7
+#| fig-height: 4
+
+# Sleep is recorded in whole hours, so a bar chart shows it more honestly than a histogram
+ggplot(sleep_data, aes(x = SleepHrsNight)) +
+  geom_bar(fill = "steelblue4") +
+  scale_x_continuous(breaks = 2:12) +
+  labs(x = "Hours of sleep per night", y = "Number of adults") +
+  theme_minimal()
+```
