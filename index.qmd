@@ -13,6 +13,8 @@ execute:
   echo: false
   warning: false
   message: false
+editor_options: 
+  chunk_output_type: console
 ---
 
 ```{r}
@@ -130,3 +132,167 @@ ggplot(sleep_data, aes(x = SleepHrsNight)) +
   labs(x = "Hours of sleep per night", y = "Number of adults") +
   theme_minimal()
 ```
+
+# Results
+
+## Model comparison
+
+```{r}
+#| label: models
+
+# Centre the numeric predictors so the intercept describes an average adult.
+# Centring does not change any slope; it only moves the zero point.
+sleep_data <- sleep_data |>
+  mutate(age_c  = (Age - mean(Age)) / 10,   # per decade, so the slope is readable
+         bmi_c  = (BMI - mean(BMI)) / 5,    # per 5 BMI units
+         tv_c   = tv_hrs - mean(tv_hrs),
+         comp_c = comp_hrs - mean(comp_hrs))
+
+# Four nested linear models, each adding one block of predictors to the one before
+m0 <- lm(SleepHrsNight ~ 1, data = sleep_data)                      # baseline: average sleep only
+m1 <- lm(SleepHrsNight ~ age_c + Gender + bmi_c, data = sleep_data) # + age, gender, BMI
+m2 <- update(m1, . ~ . + Work)                                      # + work status
+m3 <- update(m2, . ~ . + tv_c + comp_c)                             # + TV and computer time
+
+model_list <- list("M0: Null" = m0,
+                   "M1: + Age, gender, BMI" = m1,
+                   "M2: + Work status" = m2,
+                   "M3: + Screen time" = m3)
+
+# Sequential F tests: each model is compared with the one before it
+f_tests <- anova(m0, m1, m2, m3)
+
+model_fit <- tibble(
+  Model = names(model_list),
+  R2    = map_dbl(model_list, ~ summary(.x)$r.squared),
+  AdjR2 = map_dbl(model_list, ~ summary(.x)$adj.r.squared),
+  AIC   = map_dbl(model_list, AIC),
+  BIC   = map_dbl(model_list, BIC),
+  F     = c(NA, f_tests$F[-1]),
+  df    = c(NA, f_tests$Df[-1]),
+  p     = c(NA, f_tests[["Pr(>F)"]][-1])
+) |>
+  mutate(dAIC = AIC - min(AIC),
+         dBIC = BIC - min(BIC))
+```
+
+```{r}
+#| label: tbl-model-comparison
+#| tbl-cap: "Comparison of nested linear models for hours of sleep"
+
+# Format p-values for the table
+model_fit |>
+  mutate(p = ifelse(is.na(p), NA, ifelse(p < .001, "< .001", no0(p, 3)))) |>
+  select(Model, R2, AdjR2, AIC, dAIC, BIC, dBIC, F, df, p) |>
+  gt() |>
+  fmt_number(columns = c(R2, AdjR2), decimals = 3) |>
+  fmt_number(columns = c(AIC, dAIC, BIC, dBIC, F), decimals = 1) |>
+  cols_label(R2 = "R²", AdjR2 = "Adj. R²", dAIC = "ΔAIC", dBIC = "ΔBIC",
+             F = "F (vs. previous)", df = "df", p = "p") |>
+  sub_missing(columns = everything(), missing_text = "")
+```
+
+I compared four nested linear models (Table 3). Adding age, gender, and BMI significantly improved on the null model, *F*(`r model_fit$df[2]`, `r f_tests$Res.Df[2]`) = `r round(model_fit$F[2], 1)`, *p* `r fmt_p(model_fit$p[2])`. Adding work status improved fit further, *F*(`r model_fit$df[3]`, `r f_tests$Res.Df[3]`) = `r round(model_fit$F[3], 1)`, *p* `r fmt_p(model_fit$p[3])`, and adding TV and computer time improved it again, *F*(`r model_fit$df[4]`, `r f_tests$Res.Df[4]`) = `r round(model_fit$F[4], 1)`, *p* `r fmt_p(model_fit$p[4])`. The criteria did not fully agree. AIC was lowest for the full model (M3), but BIC, which penalizes extra parameters more heavily, preferred the model without screen time (M2; ΔBIC for M3 = `r round(model_fit$dBIC[4], 1)`). I selected M3 for three reasons: it has the lowest AIC, its added predictors passed the *F* test, and screen time is the focus of my research question. BIC's preference for M2 is consistent with the small size of the screen-time effects. Even the selected model explained little of the variation in sleep (*R*² = `r no0(model_fit$R2[4], 3)`, adjusted *R*² = `r no0(model_fit$AdjR2[4], 3)`), so these predictors account for only a small part of why people differ in sleep.
+
+## Model diagnostics
+
+```{r}
+#| label: diagnostics
+
+# Simulated (DHARMa) residuals. The seed makes the simulation reproducible.
+set.seed(9041)
+res_m3 <- simulateResiduals(m3, n = 500)
+
+# Formal DHARMa tests of the residuals
+unif_test <- testUniformity(res_m3, plot = FALSE)
+disp_test <- testDispersion(res_m3, plot = FALSE)
+out_test  <- testOutliers(res_m3, plot = FALSE)
+
+# Multicollinearity: variance inflation factors from the predictor correlation matrix
+X <- model.matrix(m3)[, -1]       # predictors only, without the intercept
+vif_vals <- diag(solve(cor(X)))
+vif_max  <- max(vif_vals)
+
+# Influence: Cook's distance, with 4 / n as a common screening cutoff
+cooks <- cooks.distance(m3)
+n_influential <- sum(cooks > 4 / n_analysed)
+cook_max <- max(cooks)
+
+diag_table <- tibble(
+  Check = c("Uniformity of residuals (KS test)", "Dispersion", "Outliers (count)"),
+  Statistic = c(unname(unif_test$statistic), unname(disp_test$statistic), unname(out_test$statistic)),
+  p = c(unif_test$p.value, disp_test$p.value, out_test$p.value)
+)
+```
+
+```{r}
+#| label: fig-diagnostics
+#| fig-cap: "Diagnostic plots for the selected model: Q-Q plot of simulated residuals (left) and simulated residuals against predicted values (right)"
+#| fig-width: 10
+#| fig-height: 4.5
+
+# Both panels in one figure; test labels are removed from the plots and reported in the table instead
+par(mfrow = c(1, 2))
+plotQQunif(res_m3, testUniformity = FALSE, testOutliers = FALSE, testDispersion = FALSE)
+plotResiduals(res_m3)
+par(mfrow = c(1, 1))
+```
+
+```{r}
+#| label: tbl-diagnostics
+#| tbl-cap: "Diagnostic checks for the selected model"
+
+diag_table |>
+  mutate(p = ifelse(p < .001, "< .001", no0(p, 3))) |>
+  gt() |>
+  fmt_number(columns = Statistic, decimals = 2)
+```
+
+The diagnostics (Figure 2, Table 5) show that the model is a reasonable but imperfect description of the data. The DHARMa uniformity test was significant (*D* = `r round(unif_test$statistic, 2)`, *p* `r fmt_p(unif_test$p.value)`), and the Q-Q plot has a stair-step shape. This is expected because sleep was recorded in whole hours, so a model for continuous data cannot reproduce its exact values, and with `r format(n_analysed, big.mark = ",")` people the test detects small departures. The smoothed residual curves stayed close to flat, so there was no strong nonlinearity, and the dispersion test showed no sign of unequal spread (ratio = `r round(disp_test$statistic, 2)`, *p* `r fmt_p(disp_test$p.value)`). The outlier test flagged `r unname(out_test$statistic)` observations (*p* `r fmt_p(out_test$p.value)`). `r n_influential` observations exceeded the 4/*n* Cook's distance screening cutoff, but the largest Cook's distance was only `r round(cook_max, 3)`, and the largest variance inflation factor was `r round(vif_max, 2)`, so neither influential cases nor multicollinearity were a concern. I therefore treat the estimates as approximate and interpret them with caution.
+
+## Parameter estimates
+
+```{r}
+#| label: coefficients
+
+# Readable names for the predictors
+term_labels <- c("(Intercept)"    = "Intercept (average adult)",
+                 "age_c"          = "Age (per decade)",
+                 "Genderfemale"   = "Gender: female vs. male",
+                 "bmi_c"          = "BMI (per 5 units)",
+                 "WorkLooking"    = "Work: looking vs. working",
+                 "WorkNotWorking" = "Work: not working vs. working",
+                 "tv_c"           = "TV (per hour per day)",
+                 "comp_c"         = "Computer (per hour per day)")
+
+coef_results <- tidy(m3, conf.int = TRUE) |>
+  mutate(label = term_labels[term])
+
+# Helper: pull one value for one term, e.g., coef_val("tv_c", "estimate")
+coef_val <- function(term, column) {
+  coef_results[[column]][coef_results$term == term]
+}
+
+# Helper: format one coefficient as "b = .13, 95% CI [.04, .22], p = .003" for the text
+rep_coef <- function(term, digits = 2) {
+  out <- paste0("*b* = ", no0(coef_val(term, "estimate"), digits),
+                ", 95% CI [", no0(coef_val(term, "conf.low"), digits), ", ",
+                no0(coef_val(term, "conf.high"), digits), "], *p* ",
+                fmt_p(coef_val(term, "p.value")))
+  str_replace_all(out, "-", "−")   # use true minus signs
+}
+```
+
+```{r}
+#| label: tbl-coefficients
+#| tbl-cap: "Coefficients (in hours of sleep) from the selected model (M3)"
+
+coef_results |>
+  mutate(ci = str_replace_all(paste0("[", no0(conf.low, 2), ", ", no0(conf.high, 2), "]"), "-", "−"),
+         p  = ifelse(p.value < .001, "< .001", no0(p.value, 3))) |>
+  select(Predictor = label, b = estimate, SE = std.error, `95% CI` = ci, t = statistic, p) |>
+  gt() |>
+  fmt_number(columns = c(b, SE, t), decimals = 2)
+```
+
+Table 4 reports the estimates from the selected model in hours of sleep per night. An average adult (average age, BMI, and screen time, male, and working) was expected to sleep `r round(coef_val("(Intercept)", "estimate"), 2)` hours. Holding the other predictors constant, women slept `r no0(coef_val("Genderfemale", "estimate"), 2)` hours (about `r round(coef_val("Genderfemale", "estimate") * 60)` minutes) more than men (`r rep_coef("Genderfemale")`), and each additional 5 BMI units was associated with `r no0(abs(coef_val("bmi_c", "estimate")), 2)` fewer hours, or about `r round(abs(coef_val("bmi_c", "estimate")) * 60)` minutes (`r rep_coef("bmi_c")`). Age was not associated with sleep (per decade: `r rep_coef("age_c")`). People who were looking for work (`r rep_coef("WorkLooking")`) and people who were not working (`r rep_coef("WorkNotWorking")`) slept more than people who were working, by about `r round(coef_val("WorkLooking", "estimate") * 60)` and `r round(coef_val("WorkNotWorking", "estimate") * 60)` minutes. For screen time, each additional hour of TV per day was associated with `r no0(abs(coef_val("tv_c", "estimate")), 2)` fewer hours of sleep, which was not statistically significant (`r rep_coef("tv_c")`), whereas each additional hour of computer use per day was associated with `r no0(coef_val("comp_c", "estimate"), 2)` more hours, about `r round(coef_val("comp_c", "estimate") * 60)` minutes (`r rep_coef("comp_c")`). My prediction that more screen time would go with less sleep was therefore not supported: the TV estimate pointed in the expected direction but was not significant, and the computer estimate pointed the other way. All of these effects are small. The largest, for people looking for work, is about `r round(coef_val("WorkLooking", "estimate") * 60)` minutes of sleep, and the model as a whole explained only `r round(model_fit$R2[4] * 100, 1)`% of the variance in sleep.
