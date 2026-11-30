@@ -73,9 +73,58 @@ sleep_mean      <- mean(sleep_data$SleepHrsNight)
 sleep_sd        <- sd(sleep_data$SleepHrsNight)
 ```
 
-# Data
+# Introduction
 
-The analysis uses the NHANES teaching sample from the `NHANES` R package, which contains 10,000 people resampled from the 2009 to 2012 US National Health and Nutrition Examination Survey. I kept the `r format(n_adults, big.mark = ",")` participants aged 18 or older. The screen-time questions were not asked in the 2009 to 2010 survey cycle, so `r format(n_screen_miss, big.mark = ",")` adults (`r round(pct_screen_miss, 1)`%) have no screen-time data by design. Restricting to people with complete data on every variable left `r format(n_analysed, big.mark = ",")` adults. Participants reported sleeping an average of `r round(sleep_mean, 2)` hours per night (*SD* = `r round(sleep_sd, 2)`), and sleep was recorded in whole hours from 2 to 12.
+Adequate sleep is important for health, and experts recommend that adults regularly sleep at least seven hours per night (Watson et al., 2015). Many adults do not meet this recommendation: more than one-third of US adults reported sleeping fewer than seven hours in a national survey (Liu et al., 2016). Understanding what is associated with sleep duration can therefore help identify who is most at risk of short sleep.
+
+One commonly suggested influence is screen time. A systematic review of children and adolescents found that screen use was generally linked to poorer sleep outcomes (Hale & Guan, 2015). In adults, Zhong et al. (2025) found that screen use in the hour before bed was associated with shorter sleep duration, although the difference was small, about eight minutes on workdays. A systematic review of young adults reported that computer use, but not television viewing, was associated with sleep problems (Brautsch et al., 2023). These findings suggest that the type of screen may matter, and that evidence for total daily screen time in a general adult sample is less clear. Sleep duration also varies with age and employment status (Liu et al., 2016), and sex and body mass index (BMI) are commonly considered in studies of sleep.
+
+This study used linear regression on adult data from the National Health and Nutrition Examination Survey (NHANES) to examine whether daily television viewing and computer use were associated with usual weekday sleep duration after accounting for age, gender, BMI, and work status. Models were built step by step, compared, and checked using diagnostics. I expected that more television viewing and more computer use would be associated with shorter sleep. Because the data are observational, any associations describe patterns in this sample and do not show that screen time causes changes in sleep.
+
+# Methods
+
+```{r}
+#| label: methods-values
+
+# Counts used in the Methods text
+n_2009 <- sum(adults$SurveyYr == "2009_10")
+n_miss_screen_2011 <- sum(adults$SurveyYr == "2011_12" &
+                            (is.na(adults$TVHrsDay) | is.na(adults$CompHrsDay)))
+n_screen_ok <- sum(!is.na(adults$TVHrsDay) & !is.na(adults$CompHrsDay))
+n_miss_other <- n_screen_ok - n_analysed
+```
+
+## Data source and sample
+
+Data came from the NHANES R package (Pruim, 2015), a teaching dataset of 10,000 observations resampled from the 2009–2010 and 2011–2012 cycles of the US National Health and Nutrition Examination Survey (National Center for Health Statistics, n.d.). The data are public and contain no identifying information. The sample was restricted to adults aged 18 years or older (*N* = `r format(n_adults, big.mark = ",")`).
+
+Survey weights were not applied. The package documentation states that the resampling was designed so that the data approximate a simple random sample of the US population, but it also cautions that the dataset is meant for teaching and is not suitable as a research database. The results are therefore interpreted as describing this sample rather than as nationally representative estimates. Resampling also means that some participants appear in the data more than once, which violates the independence assumed by the regression model. This was examined in a sensitivity analysis that kept one row per participant (see Results).
+
+Screen-time questions were asked only in the 2011–2012 cycle, so all `r format(n_2009, big.mark = ",")` adults from 2009–2010 had missing screen-time data, as did `r n_miss_screen_2011` adults from 2011–2012 (`r format(n_screen_miss, big.mark = ",")` adults, or `r round(pct_screen_miss, 1)`%, in total). A further `r n_miss_other` adults were missing sleep duration or another variable. Complete-case analysis was used, leaving `r format(n_analysed, big.mark = ",")` rows. This kept every candidate model on the same observations so that the models could be compared directly. Because most of the missing data reflects survey design rather than participants' own sleep or screen habits, it is unlikely to bias the results by itself, but the findings apply only to adults from the 2011–2012 cycle.
+
+## Measures
+
+The outcome was usual sleep duration, the self-reported number of hours slept per night on weekdays or workdays, recorded in whole hours. The primary predictors were daily television viewing and daily computer or gaming-device use, each reported as average hours per day over the previous 30 days. Age, gender, body mass index (BMI), and work status (working, looking for work, or not working) were included as covariates because each is related to sleep in prior research (Liu et al., 2016).
+
+Screen time was recorded in categories. Each category was converted to its approximate number of hours (0, 0.5, 1, 2, 3, and 4 hours), and the open-ended "more than 4 hours" category was assigned 5 hours. This allowed each screen-time measure to be represented by a single coefficient, interpreted per additional hour per day. The assumption is that sleep changes linearly with screen time, and the value assigned to the top category adds some imprecision.
+
+Numeric predictors were mean-centred, with age scaled in 10-year units, BMI in 5-unit units, and screen time in hours, so that coefficients are easier to interpret. Male and working were the reference categories. The intercept is therefore the predicted sleep duration for a male adult who is working and has average age, BMI, and screen time.
+
+## Analytic strategy
+
+Multiple linear regression was used because sleep duration, although recorded in whole hours, covers a wide range of values and can be treated as approximately continuous, so that coefficients can be interpreted directly in hours of sleep. Four nested models were fitted by adding blocks of predictors in order: M0, intercept only; M1, age, gender, and BMI; M2, M1 plus work status; and M3, M2 plus television and computer use. Adding screen time last tests whether it explains sleep beyond demographic, health, and employment characteristics, which is the question of interest.
+
+Models were compared with four criteria that answer different questions. Sequential *F* tests ask whether each added block of predictors improves fit more than chance would. The Akaike information criterion (AIC) and Bayesian information criterion (BIC) balance fit against complexity, with BIC penalizing extra predictors more heavily. Adjusted *R*² estimates the proportion of variance explained after accounting for the number of predictors. Model selection weighed all four together with the research question.
+
+The selected model was checked with simulation-based residual diagnostics from the DHARMa package (Hartig, 2022), using 500 simulations and a fixed random seed for reproducibility. Three tests were used: uniformity (whether residuals follow the distribution expected if the model fits), dispersion (whether variability matches model expectations), and outliers. Multicollinearity was assessed with variance inflation factors, and influential observations with Cook's distance. The sensitivity analysis described above refitted the selected model with one row per participant to check whether the repeated rows affected the conclusions.
+
+Coefficients are reported with 95% confidence intervals in hours of sleep, and statistical significance was evaluated at α = .05. Data preparation used the tidyverse (Wickham et al., 2019). All analyses were run in `r R.version.string` within a reproducible Quarto document, so every reported number updates automatically when the analysis changes.
+
+# Results
+
+## Descriptive statistics
+
+@tbl-desc-continuous and @tbl-desc-categorical describe the analysed sample, and @fig-sleep shows the distribution of sleep. Participants slept an average of `r round(sleep_mean, 2)` hours per night (*SD* = `r round(sleep_sd, 2)`). Most adults slept between 6 and 8 hours (`r round(100 * mean(sleep_data$SleepHrsNight %in% 6:8), 1)`%), and `r round(100 * mean(sleep_data$SleepHrsNight < 7), 1)`% slept less than the recommended 7 hours.
 
 ```{r}
 #| label: tbl-desc-continuous
@@ -132,8 +181,6 @@ ggplot(sleep_data, aes(x = SleepHrsNight)) +
   labs(x = "Hours of sleep per night", y = "Number of adults") +
   theme_minimal()
 ```
-
-# Results
 
 ## Model comparison
 
@@ -296,3 +343,160 @@ coef_results |>
 ```
 
 Table 4 reports the estimates from the selected model in hours of sleep per night. An average adult (average age, BMI, and screen time, male, and working) was expected to sleep `r round(coef_val("(Intercept)", "estimate"), 2)` hours. Holding the other predictors constant, women slept `r no0(coef_val("Genderfemale", "estimate"), 2)` hours (about `r round(coef_val("Genderfemale", "estimate") * 60)` minutes) more than men (`r rep_coef("Genderfemale")`), and each additional 5 BMI units was associated with `r no0(abs(coef_val("bmi_c", "estimate")), 2)` fewer hours, or about `r round(abs(coef_val("bmi_c", "estimate")) * 60)` minutes (`r rep_coef("bmi_c")`). Age was not associated with sleep (per decade: `r rep_coef("age_c")`). People who were looking for work (`r rep_coef("WorkLooking")`) and people who were not working (`r rep_coef("WorkNotWorking")`) slept more than people who were working, by about `r round(coef_val("WorkLooking", "estimate") * 60)` and `r round(coef_val("WorkNotWorking", "estimate") * 60)` minutes. For screen time, each additional hour of TV per day was associated with `r no0(abs(coef_val("tv_c", "estimate")), 2)` fewer hours of sleep, which was not statistically significant (`r rep_coef("tv_c")`), whereas each additional hour of computer use per day was associated with `r no0(coef_val("comp_c", "estimate"), 2)` more hours, about `r round(coef_val("comp_c", "estimate") * 60)` minutes (`r rep_coef("comp_c")`). My prediction that more screen time would go with less sleep was therefore not supported: the TV estimate pointed in the expected direction but was not significant, and the computer estimate pointed the other way. All of these effects are small. The largest, for people looking for work, is about `r round(coef_val("WorkLooking", "estimate") * 60)` minutes of sleep, and the model as a whole explained only `r round(model_fit$R2[4] * 100, 1)`% of the variance in sleep.
+
+```{r}
+#| label: fig-predicted
+#| fig-cap: "Predicted hours of sleep across TV and computer time. Predictions are for a working man of average age and BMI, with the other type of screen time at its average; shaded bands are 95% confidence intervals."
+#| fig-width: 8
+#| fig-height: 4
+
+# Predictions across the observed range of screen time (0 to 5 hours per day)
+hrs <- seq(0, 5, by = 0.1)
+n_grid <- length(hrs)
+
+# One reference person, repeated for every value on the grid
+base <- tibble(age_c = 0, bmi_c = 0,
+               Gender = factor("male", levels = levels(sleep_data$Gender)),
+               Work   = factor("Working", levels = levels(sleep_data$Work)))[rep(1, n_grid), ]
+
+# Vary one screen type at a time and hold the other at its average (centred value 0)
+grid <- bind_rows(
+  base |> mutate(hours = hrs, tv_c = hrs - mean(sleep_data$tv_hrs), comp_c = 0, Screen = "TV"),
+  base |> mutate(hours = hrs, tv_c = 0, comp_c = hrs - mean(sleep_data$comp_hrs), Screen = "Computer")
+)
+
+pred <- cbind(grid, predict(m3, newdata = grid, interval = "confidence"))
+
+# The vertical axis is limited to 6 to 8 hours so the small effects are shown in a realistic range
+ggplot(pred, aes(x = hours, y = fit)) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), fill = "steelblue4", alpha = 0.2) +
+  geom_line(colour = "steelblue4", linewidth = 1) +
+  facet_wrap(~ Screen) +
+  coord_cartesian(ylim = c(6, 8)) +
+  labs(x = "Hours per day", y = "Predicted hours of sleep per night") +
+  theme_minimal()
+```
+
+```{r}
+#| label: pred-values
+
+# Helper: predicted sleep for one screen type at (about) a given number of hours per day
+pred_at <- function(screen, h) {
+  pred$fit[pred$Screen == screen][which.min(abs(hrs - h))]
+}
+```
+
+Figure 3 shows the predictions. Moving from no TV to 5 hours of TV per day changed predicted sleep by only about `r round(abs(pred_at("TV", 5) - pred_at("TV", 0)) * 60)` minutes (from `r round(pred_at("TV", 0), 2)` to `r round(pred_at("TV", 5), 2)` hours), and the confidence band shows that the direction is uncertain. Moving from no computer use to 5 hours per day was associated with about `r round(abs(pred_at("Computer", 5) - pred_at("Computer", 0)) * 60)` more minutes of sleep (from `r round(pred_at("Computer", 0), 2)` to `r sprintf("%.2f", pred_at("Computer", 5))` hours). In both cases, the predicted change is small compared with the typical variation between people (*SD* = `r round(sleep_sd, 2)` hours).
+
+## Sensitivity analysis
+
+Because the teaching dataset was resampled, some participants appear in the data more than once. To check how much this mattered, the selected model was refitted with one row per participant (@tbl-sensitivity).
+
+```{r}
+#| label: tbl-sensitivity
+#| tbl-cap: "Selected model fitted to all analysed rows and to one row per participant"
+
+# Keep one row per participant, then refit the selected model (M3)
+unique_data <- adults |>
+  select(ID, SleepHrsNight, Age, Gender, BMI, Work, TVHrsDay, CompHrsDay) |>
+  drop_na() |>
+  distinct(ID, .keep_all = TRUE) |>
+  mutate(
+    tv_hrs   = unname(hours_key[as.character(TVHrsDay)]),
+    comp_hrs = unname(hours_key[as.character(CompHrsDay)]),
+    Gender   = fct_relevel(Gender, "male"),
+    Work     = fct_relevel(Work, "Working"),
+    age_c    = (Age - mean(Age)) / 10,
+    bmi_c    = (BMI - mean(BMI)) / 5,
+    tv_c     = tv_hrs - mean(tv_hrs),
+    comp_c   = comp_hrs - mean(comp_hrs)
+  )
+
+m3_unique <- lm(SleepHrsNight ~ age_c + Gender + bmi_c + Work + tv_c + comp_c,
+                data = unique_data)
+n_unique <- nobs(m3_unique)
+unique_results <- tidy(m3_unique, conf.int = TRUE)
+
+# Row labels for the table
+sens_labels <- c(
+  age_c = "Age (per 10 years)",
+  Genderfemale = "Gender: female (vs. male)",
+  bmi_c = "BMI (per 5 units)",
+  WorkLooking = "Work: looking for work (vs. working)",
+  WorkNotWorking = "Work: not working (vs. working)",
+  tv_c = "Television (per hour/day)",
+  comp_c = "Computer use (per hour/day)"
+)
+
+# Format estimate [CI] and p for one model
+fmt_est <- function(d) {
+  d |>
+    filter(term != "(Intercept)") |>
+    transmute(
+      term,
+      est = str_replace_all(
+        paste0(no0(estimate, 2), " [", no0(conf.low, 2), ", ", no0(conf.high, 2), "]"),
+        "-", "−"),
+      p = ifelse(p.value < .001, "< .001", no0(p.value, 3))
+    )
+}
+
+fmt_est(tidy(m3, conf.int = TRUE)) |>
+  left_join(fmt_est(unique_results), by = "term", suffix = c("_main", "_unique")) |>
+  mutate(term = sens_labels[term]) |>
+  gt() |>
+  cols_label(term = "Predictor",
+             est_main = "B [95% CI]", p_main = "p",
+             est_unique = "B [95% CI]", p_unique = "p") |>
+  tab_spanner(label = "All analysed rows", columns = c(est_main, p_main)) |>
+  tab_spanner(label = "One row per participant", columns = c(est_unique, p_unique))
+```
+
+Of the `r format(n_analysed, big.mark = ",")` analysed rows, `r format(n_analysed - n_unique, big.mark = ",")` were repeat copies of participants already in the data, leaving `r format(n_unique, big.mark = ",")` unique participants. The estimates were similar, but the confidence intervals were wider. The associations of BMI and of both work-status categories with sleep remained statistically significant. The gender difference (*p* `r fmt_p(unique_results$p.value[unique_results$term == "Genderfemale"])`) and the computer-use association (*p* `r fmt_p(unique_results$p.value[unique_results$term == "comp_c"])`) did not, and television use remained non-significant (*p* `r fmt_p(unique_results$p.value[unique_results$term == "tv_c"])`). The computer-use finding in the main analysis should therefore be interpreted cautiously.
+
+# Discussion
+
+```{r}
+#| label: discussion-values
+
+# Helper: pull one value for a term from the selected model's coefficient table
+coef_of <- function(term, column = "estimate") coef_results[[column]][coef_results$term == term]
+
+# Size of an estimate in minutes of sleep per night
+mins <- function(term) round(abs(coef_of(term)) * 60)
+
+r2_pct    <- round(100 * summary(m3)$r.squared, 1)
+short_pct <- round(100 * mean(sleep_data$SleepHrsNight < 7), 1)
+```
+
+This study asked whether daily television viewing and computer use were associated with usual weekday sleep duration after accounting for age, gender, BMI, and work status. The hypothesis that more screen time would go with shorter sleep was not supported. Television viewing pointed in the expected direction, about `r mins("tv_c")` fewer minutes of sleep per additional hour of daily use, but the estimate was imprecise (*p* `r fmt_p(coef_of("tv_c", "p.value"))`) and its confidence interval included zero, so the data are compatible with a small reduction as well as with no association. Computer use went in the opposite direction, with about `r mins("comp_c")` more minutes of sleep per additional hour (*p* `r fmt_p(coef_of("comp_c", "p.value"))`), and this association was no longer significant when each participant was counted once (see Sensitivity analysis). Even the largest of these estimates is only a few minutes per night, so none is practically meaningful.
+
+These results fit some earlier findings better than others. The null television result is consistent with Brautsch et al. (2023), who found that computer use, but not television viewing, was associated with sleep problems in young adults. Their computer-use finding does not match the positive estimate here, and because that estimate did not hold up in the sensitivity analysis, I treat it as weak evidence rather than as a real benefit of computer use. Zhong et al. (2025) found that screen use in the hour before bed was associated with shorter sleep in adults, but by only about eight minutes on workdays, which is also a small effect. Total daily screen time, as measured here, does not capture when screens are used, so this study cannot test the bedtime explanation, and findings from children and adolescents (Hale & Guan, 2015) may not apply to adults. One possible explanation for the computer-use result is that computer use partly reflects work or study during the day rather than the evening, but this was not examined and is speculation.
+
+Work status and BMI showed more consistent associations, and both remained significant when each participant was counted once. Adults who were not working or were looking for work slept about `r mins("WorkNotWorking")` and `r mins("WorkLooking")` minutes longer, respectively, than working adults, which may reflect more flexible schedules; employment status has also been linked to sleep duration (Liu et al., 2016). Higher BMI was associated with slightly shorter sleep (about `r mins("bmi_c")` fewer minutes per five BMI units), but the cross-sectional design cannot show which way any relationship runs. Because the predictors are on different scales, their coefficients are not compared directly. Overall, the model explained only `r r2_pct`% of the variation in sleep, so most differences between people were unexplained, and these predictors would be of little use for predicting an individual's sleep.
+
+Several limitations affect how far these findings can be taken. The data are cross-sectional and observational, so they cannot show causation, and people who sleep less might also use screens more. Sleep and screen time were self-reported, and converting screen-time categories into hours (with 5 hours for the top category) adds measurement error that may weaken any true association. Participants who appear more than once make the standard errors in the main analysis too small, which is why the sensitivity analysis matters and why the computer-use and gender results should be treated cautiously. Complete-case analysis and the lack of screen-time data in 2009–2010 limit the results to adults from the 2011–2012 cycle. The residual diagnostics (@tbl-diagnostics) should also be kept in mind, because departures from the model's assumptions would make the *p*-values and intervals approximate. Finally, this is a resampled teaching dataset, so conclusions about the US population would require the original NHANES data analysed with the survey weights and sampling design.
+
+In this sample, `r short_pct`% of adults slept fewer than the recommended seven hours, which can be set beside the more than one-third of US adults reported by Liu et al. (2016), although the two studies used different surveys and different sleep questions, which limits direct comparison.
+
+In summary, daily television and computer use were weak predictors of weekday sleep duration, and the expected link between more screen time and shorter sleep was not found. Future research should measure the timing and purpose of screen use, use objective sleep measures, and analyse nationally representative survey data with the appropriate weights.
+
+# References
+
+Brautsch, L. A. S., Lund, L., Andersen, M. M., Jennum, P. J., Folker, A. P., & Andersen, S. (2023). Digital media use and sleep in late adolescence and young adulthood: A systematic review. *Sleep Medicine Reviews, 68*, 101742. https://doi.org/10.1016/j.smrv.2022.101742
+
+Hale, L., & Guan, S. (2015). Screen time and sleep among school-aged children and adolescents: A systematic literature review. *Sleep Medicine Reviews, 21*, 50–58. https://doi.org/10.1016/j.smrv.2014.07.007
+
+Hartig, F. (2022). *DHARMa: Residual diagnostics for hierarchical (multi-level/mixed) regression models* [R package]. https://CRAN.R-project.org/package=DHARMa
+
+Liu, Y., Wheaton, A. G., Chapman, D. P., Cunningham, T. J., Lu, H., & Croft, J. B. (2016). Prevalence of healthy sleep duration among adults — United States, 2014. *Morbidity and Mortality Weekly Report, 65*(6), 137–141. https://doi.org/10.15585/mmwr.mm6506a1
+
+National Center for Health Statistics. (n.d.). *National Health and Nutrition Examination Survey*. Centers for Disease Control and Prevention. https://www.cdc.gov/nchs/nhanes/
+
+Pruim, R. (2015). *NHANES: Data from the US National Health and Nutrition Examination Study* [R package]. https://CRAN.R-project.org/package=NHANES
+
+Watson, N. F., Badr, M. S., Belenky, G., Bliwise, D. L., Buxton, O. M., Buysse, D., Dinges, D. F., Gangwisch, J., Grandner, M. A., Kushida, C., Malhotra, R. K., Martin, J. L., Patel, S. R., Quan, S. F., & Tasali, E. (2015). Recommended amount of sleep for a healthy adult: A joint consensus statement of the American Academy of Sleep Medicine and Sleep Research Society. *Sleep, 38*(6), 843–844. https://doi.org/10.5665/sleep.4716
+
+Wickham, H., Averick, M., Bryan, J., Chang, W., McGowan, L. D., François, R., Grolemund, G., Hayes, A., Henry, L., Hester, J., Kuhn, M., Pedersen, T. L., Miller, E., Bache, S. M., Müller, K., Ooms, J., Robinson, D., Seidel, D. P., Spinu, V., … Yutani, H. (2019). Welcome to the tidyverse. *Journal of Open Source Software, 4*(43), 1686. https://doi.org/10.21105/joss.01686
+
+Zhong, C., Masters, M., Donzella, S. M., Diver, W. R., & Patel, A. V. (2025). Electronic screen use and sleep duration and timing in adults. *JAMA Network Open, 8*(3), e252493. https://doi.org/10.1001/jamanetworkopen.2025.2493
